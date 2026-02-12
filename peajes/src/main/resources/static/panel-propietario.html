@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Panel del propietario</title>
+  <link rel="stylesheet" href="/css/panel-propietario.css" />
+</head>
+<body class="dash-body">
+  <main class="dash-main sin-menu">
+    <header class="page-header">
+      <div class="page-header__identity">
+        <div class="logo">PR</div>
+        <div>
+          <h1>Panel propietario</h1>
+          <p id="nombreProp" class="small">Cargando información...</p>
+        </div>
+      </div>
+      <button id="btnRefrescarTodo" class="ghost">Refrescar datos</button>
+    </header>
+
+    <section class="main-panel destacado" id="panel-datos">
+      <header class="panel-header">
+        <h2>Resumen de cuenta</h2>
+      </header>
+      <div id="infoProp" class="info-grid">
+        <p class="msg">Cargando información del propietario...</p>
+      </div>
+    </section>
+
+    <section class="main-panel">
+      <header class="panel-header">
+        <h2>Bonificaciones asignadas</h2>
+      </header>
+      <div id="bonificacionesProp" class="tabla-wrapper">
+        <p class="msg">Cargando bonificaciones...</p>
+      </div>
+    </section>
+
+    <section class="main-panel">
+      <header class="panel-header">
+        <h2>Vehículos registrados</h2>
+      </header>
+      <div id="vehiculosProp" class="tabla-wrapper">
+        <p class="msg">Cargando vehículos...</p>
+      </div>
+    </section>
+
+    <section class="main-panel panel-wide">
+      <header class="panel-header">
+        <h2>Tránsitos realizados</h2>
+      </header>
+      <div id="transitosProp" class="tabla-wrapper">
+        <p class="msg">Cargando tránsitos...</p>
+      </div>
+    </section>
+
+    <section class="main-panel">
+      <header class="panel-header">
+        <h2>Notificaciones del sistema</h2>
+        <button class="ghost" id="btnBorrarNotis">Borrar notificaciones</button>
+      </header>
+      <div id="notisProp" class="tabla-wrapper">
+        <p class="msg">Cargando notificaciones...</p>
+      </div>
+      <div id="estadoNotis" class="msg" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <script src="/js/utilesVista.js"></script>
+  <script src="/js/vistaWeb.js"></script>
+
+  <script>
+    (function () {
+      const infoEl = document.getElementById('infoProp');
+      const bonifEl = document.getElementById('bonificacionesProp');
+      const vehEl = document.getElementById('vehiculosProp');
+      const transEl = document.getElementById('transitosProp');
+      const notisEl = document.getElementById('notisProp');
+      const estadoNotis = document.getElementById('estadoNotis');
+      const nombreProp = document.getElementById('nombreProp');
+
+      const endpoints = {
+        conectar: '/panelPropietario/vistaConectada',
+        info: '/infoProp',
+        bonificaciones: '/bonificacionesProp',
+        vehiculos: '/vehiculosProp',
+        transitos: '/transitosProp',
+        notis: '/notisProp',
+        borrarNotis: '/borrarNotisProp'
+      };
+
+      const normalizar = (dato) => Array.isArray(dato) ? dato : (dato ? [dato] : []);
+
+      const actualizarResumen = (dto) => {
+        if (!dto) return;
+        nombreProp.textContent = dto.nombre ? `${dto.nombre} (${dto.estado})` : 'Propietario';
+        infoEl.innerHTML = `
+          <div><span>Nombre</span><strong>${dto.nombre || '-'}</strong></div>
+          <div><span>Estado</span><strong>${dto.estado || '-'}</strong></div>
+          <div><span>Saldo</span><strong>${dto.saldo ?? '-'}</strong></div>
+        `;
+      };
+
+      const renderTabla = (destino, lista, vacio) => {
+        if (!Array.isArray(lista) || lista.length === 0) {
+          destino.innerHTML = `<p class="msg">${vacio}</p>`;
+          return;
+        }
+        destino.innerHTML = crearTablaDesdeJson(lista);
+      };
+
+      const refrescarTodo = () => {
+        submit(endpoints.info, '', 'POST');
+        submit(endpoints.bonificaciones, '', 'POST');
+        submit(endpoints.vehiculos, '', 'POST');
+        submit(endpoints.transitos, '', 'POST');
+        submit(endpoints.notis, '', 'POST');
+      };
+
+      document.addEventListener('DOMContentLoaded', () => {
+        const sse = new EventSource('/registrarSSE');
+        if (typeof window.registrarHook !== 'function') {
+          window.registrarHook = (sse) => {
+            const despachar = (payload) => {
+              const lista = Array.isArray(payload) ? payload : [payload];
+              lista.forEach((respuesta) => {
+                if (!respuesta || typeof respuesta.id !== 'string') return;
+                const handler = window[`mostrar_${respuesta.id}`];
+                if (typeof handler === 'function') {
+                  handler(respuesta.parametro);
+                } else {
+                  console.warn(`No existe handler para ${respuesta.id}`, respuesta);
+                }
+              });
+            };
+
+            sse.onmessage = (evento) => {
+              try {
+                const datos = JSON.parse(evento.data);
+                console.log('SSE recibido:', datos);
+                despachar(datos);
+              } catch (error) {
+                console.error('Error al procesar SSE', error, evento.data);
+              }
+            };
+
+            sse.onerror = (evento) => {
+              console.error('Error en la conexión SSE', evento);
+            };
+          };
+        }
+        registrarHook(sse);  // <- llamada necesaria
+        submit('/panelPropietario/vistaConectada', '', 'POST');
+        refrescarTodo();
+      });
+
+      document.getElementById('btnRefrescarTodo').addEventListener('click', () => {
+        refrescarTodo();
+      });
+
+      document.getElementById('btnBorrarNotis').addEventListener('click', () => {
+        estadoNotis.textContent = 'Procesando...';
+        estadoNotis.className = 'msg';
+        submit(endpoints.borrarNotis, '', 'POST');
+      });
+
+      window.mostrar_infoProp = (dto) => actualizarResumen(dto);
+      window.mostrar_infoPropError = (texto) => {
+        infoEl.innerHTML = `<p class="msg error">${texto || 'No se pudo cargar la información personal.'}</p>`;
+      };
+
+      window.mostrar_bonificacionesProp = (lista) => renderTabla(bonifEl, normalizar(lista), 'No hay bonificaciones asignadas.');
+      window.mostrar_bonificacionesPropError = (texto) => {
+        bonifEl.innerHTML = `<p class="msg error">${texto || 'No se pudo cargar la lista de bonificaciones.'}</p>`;
+      };
+
+      window.mostrar_vehiculosProp = (lista) => renderTabla(vehEl, normalizar(lista), 'Sin vehículos registrados.');
+      window.mostrar_vehiculosPropError = (texto) => {
+        vehEl.innerHTML = `<p class="msg error">${texto || 'No se pudo cargar la lista de vehículos.'}</p>`;
+      };
+
+      window.mostrar_transitosProp = (lista) => renderTabla(transEl, normalizar(lista), 'Sin tránsitos registrados.');
+      window.mostrar_transitosPropError = (texto) => {
+        transEl.innerHTML = `<p class="msg error">${texto || 'No se pudo cargar la lista de tránsitos.'}</p>`;
+      };
+
+      window.mostrar_notisProp = (lista) => {
+        estadoNotis.textContent = '';
+        estadoNotis.className = 'msg';
+        renderTabla(notisEl, normalizar(lista), 'No hay notificaciones.');
+      };
+      window.mostrar_notisPropError = (texto) => {
+        notisEl.innerHTML = `<p class="msg error">${texto || 'No se pudieron cargar las notificaciones.'}</p>`;
+      };
+
+      window.mostrar_borrarNotisProp = function (mensaje) {
+        estadoNotis.className = 'msg success';
+        estadoNotis.textContent = mensaje || 'Notificaciones borradas correctamente.';
+        submit(endpoints.notis, '', 'POST');
+      };
+
+      window.mostrar_borrarNotisPropError = function (texto) {
+        estadoNotis.className = 'msg error';
+        estadoNotis.textContent = texto || 'No hay notificaciones para borrar.';
+      };
+
+      window.procesarErrorSubmit = function (status, texto) {
+        console.error('Panel propietario error:', status, texto);
+      };
+    })();
+  </script>
+</body>
+</html>
